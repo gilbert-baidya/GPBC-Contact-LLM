@@ -59,7 +59,8 @@ export const MessagingPage: React.FC = () => {
     const hasHindi   = /[\u0900-\u097F]/.test(text);
     const hasArabic  = /[\u0600-\u06FF]/.test(text);
     const hasChinese = /[\u4E00-\u9FFF]/.test(text);
-    const hasEmoji   = /\p{Emoji_Presentation}/u.test(text);
+    // Match any emoji-like character (presentation, component, modifier, extended pictographic)
+    const hasEmoji   = /\p{Emoji}/u.test(text.replace(/[0-9#*]/g, '')); // exclude digit/# chars that have emoji codepoints
 
     // If the message deliberately uses a non-Latin script or emoji, skip lossy stripping.
     // Only do safe invisible-character cleanup.
@@ -116,7 +117,7 @@ export const MessagingPage: React.FC = () => {
 
     // Step 3: Strip characters outside the GSM-7 charset
     // (safe for English-only messages; skipped above for non-Latin scripts)
-    const gsmCharsPattern = /[^@£$¥èéùìòÇØøÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&'()*+,\-.\/:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà\n\r\^{}\\[~\]|€\s]/g;
+    const gsmCharsPattern = /[^0-9@£$¥èéùìòÇØøÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&'()*+,\-.\/:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà\n\r\^{}\\\[~\]|€\s]/g;
     cleaned = cleaned.replace(gsmCharsPattern, '');
 
     // Step 4: Collapse multiple spaces and trim
