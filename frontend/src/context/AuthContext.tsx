@@ -1,20 +1,12 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-
-// Google Apps Script URL from environment
-const GOOGLE_SCRIPT_URL = import.meta.env.VITE_GOOGLE_SCRIPT_URL || '';
-
-export type UserRole = 'admin' | 'pastor' | 'member';
-
-export interface User {
-  email: string;
-  name: string;
-  role: UserRole;
-}
+import { loginWithGoogleCredential, loginWithPassword, registerWithPassword } from '../services/authApi';
+import type { User } from '../services/authApi';
 
 interface AuthContextType {
   user: User | null;
   token: string | null;
   login: (email: string, password: string) => Promise<{ success: boolean; error?: string }>;
+  loginWithGoogle: (credential: string) => Promise<{ success: boolean; error?: string }>;
   register: (email: string, password: string, name: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => void;
   isAuthenticated: boolean;
@@ -49,26 +41,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setLoading(false);
   }, []);
 
+  const persistAuth = (authToken: string, authUser: User) => {
+    setToken(authToken);
+    setUser(authUser);
+    localStorage.setItem('authToken', authToken);
+    localStorage.setItem('authUser', JSON.stringify(authUser));
+  };
+
   const login = async (email: string, password: string): Promise<{ success: boolean; error?: string }> => {
     try {
-      const response = await fetch(`${GOOGLE_SCRIPT_URL}?action=login`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: new URLSearchParams({
-          email,
-          password
-        })
-      });
-
-      const data = await response.json();
+      const data = await loginWithPassword(email, password);
 
       if (data.success && data.token && data.user) {
-        setToken(data.token);
-        setUser(data.user);
-        localStorage.setItem('authToken', data.token);
-        localStorage.setItem('authUser', JSON.stringify(data.user));
+        persistAuth(data.token, data.user);
         return { success: true };
       } else {
         return { success: false, error: data.error || 'Login failed' };
@@ -79,28 +64,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const register = async (email: string, password: string, name: string): Promise<{ success: boolean; error?: string }> => {
+  const loginWithGoogle = async (credential: string): Promise<{ success: boolean; error?: string }> => {
     try {
-      const response = await fetch(`${GOOGLE_SCRIPT_URL}?action=register`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: new URLSearchParams({
-          email,
-          password,
-          name,
-          role: 'member' // Default role
-        })
-      });
-
-      const data = await response.json();
+      const data = await loginWithGoogleCredential(credential);
 
       if (data.success && data.token && data.user) {
-        setToken(data.token);
-        setUser(data.user);
-        localStorage.setItem('authToken', data.token);
-        localStorage.setItem('authUser', JSON.stringify(data.user));
+        persistAuth(data.token, data.user);
+        return { success: true };
+      }
+
+      return {
+        success: false,
+        error: data.error || 'Google sign-in failed. Please try again.'
+      };
+    } catch (error) {
+      console.error('Google login error:', error);
+      return { success: false, error: 'Network error. Please try again.' };
+    }
+  };
+
+  const register = async (email: string, password: string, name: string): Promise<{ success: boolean; error?: string }> => {
+    try {
+      const data = await registerWithPassword(email, password, name);
+
+      if (data.success && data.token && data.user) {
+        persistAuth(data.token, data.user);
         return { success: true };
       } else {
         return { success: false, error: data.error || 'Registration failed' };
@@ -129,6 +117,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         user,
         token,
         login,
+        loginWithGoogle,
         register,
         logout,
         isAuthenticated,

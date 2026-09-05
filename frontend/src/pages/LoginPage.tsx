@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { Lock, Mail, Eye, EyeOff } from 'lucide-react';
@@ -9,12 +9,105 @@ export const LoginPage: React.FC = () => {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
+  const googleButtonRef = useRef<HTMLDivElement | null>(null);
 
-  const { login } = useAuth();
+  const { login, loginWithGoogle } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
-  const from = (location.state as any)?.from?.pathname || '/';
+  const from = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname || '/';
+
+  useEffect(() => {
+    const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
+
+    if (!googleClientId) {
+      return;
+    }
+
+    let isMounted = true;
+
+    const handleCredentialResponse = async (response: google.accounts.id.CredentialResponse) => {
+      if (!response.credential) {
+        toast.error('Google sign-in was cancelled or did not complete.');
+        return;
+      }
+
+      setIsGoogleLoading(true);
+
+      try {
+        const result = await loginWithGoogle(response.credential);
+
+        if (result.success) {
+          toast.success('Welcome back!');
+          navigate(from, { replace: true });
+        } else {
+          toast.error(result.error || 'Google sign-in failed. Please try again.');
+        }
+      } catch (error) {
+        toast.error('Google sign-in failed. Please try again.');
+      } finally {
+        if (isMounted) {
+          setIsGoogleLoading(false);
+        }
+      }
+    };
+
+    const renderGoogleButton = () => {
+      if (!isMounted || !googleButtonRef.current || !window.google?.accounts?.id) {
+        return;
+      }
+
+      window.google.accounts.id.initialize({
+        client_id: googleClientId,
+        callback: handleCredentialResponse,
+        cancel_on_tap_outside: true,
+      });
+
+      window.google.accounts.id.renderButton(googleButtonRef.current, {
+        type: 'standard',
+        theme: 'outline',
+        size: 'large',
+        text: 'continue_with',
+        shape: 'rectangular',
+        logo_alignment: 'left',
+        width: 336,
+      });
+    };
+
+    if (window.google?.accounts?.id) {
+      renderGoogleButton();
+      return () => {
+        isMounted = false;
+      };
+    }
+
+    const existingScript = document.querySelector<HTMLScriptElement>('script[src="https://accounts.google.com/gsi/client"]');
+
+    if (existingScript) {
+      existingScript.addEventListener('load', renderGoogleButton, { once: true });
+      existingScript.addEventListener('error', () => toast.error('Google sign-in is unavailable right now.'), { once: true });
+
+      return () => {
+        isMounted = false;
+        existingScript.removeEventListener('load', renderGoogleButton);
+      };
+    }
+
+    const script = document.createElement('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.defer = true;
+    script.onload = renderGoogleButton;
+    script.onerror = () => toast.error('Google sign-in is unavailable right now.');
+    document.head.appendChild(script);
+
+    return () => {
+      isMounted = false;
+      script.onload = null;
+      script.onerror = null;
+    };
+  }, [from, loginWithGoogle, navigate]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -143,6 +236,30 @@ export const LoginPage: React.FC = () => {
               )}
             </button>
           </form>
+
+          <div className="my-6 flex items-center gap-3">
+            <div className="h-px flex-1 bg-gray-700" />
+            <span className="text-xs font-semibold uppercase tracking-wide text-gray-500">or</span>
+            <div className="h-px flex-1 bg-gray-700" />
+          </div>
+
+          <div className="flex flex-col items-center gap-3">
+            {import.meta.env.VITE_GOOGLE_CLIENT_ID ? (
+              <>
+                <div className={isGoogleLoading ? 'pointer-events-none opacity-60' : ''} ref={googleButtonRef} />
+                {isGoogleLoading && (
+                  <div className="flex items-center gap-2 text-sm text-gray-400">
+                    <div className="w-4 h-4 border-2 border-gray-400 border-t-transparent rounded-full animate-spin" />
+                    Verifying Google account...
+                  </div>
+                )}
+              </>
+            ) : (
+              <p className="text-sm text-gray-400 text-center">
+                Google sign-in is not configured for this environment.
+              </p>
+            )}
+          </div>
 
           {/* Login Hints */}
           <div className="mt-6 p-4 bg-gray-900 border border-gray-700 rounded-lg">

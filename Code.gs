@@ -750,6 +750,110 @@ function validatePasswordStrength(password) {
   return { valid: true };
 }
 
+function getConfiguredGoogleClientId() {
+  return PropertiesService.getScriptProperties().getProperty('GOOGLE_CLIENT_ID');
+}
+
+function verifyGoogleIdCredential(credential) {
+  const googleClientId = getConfiguredGoogleClientId();
+  if (!googleClientId) {
+    throw new Error('Google sign-in is not configured on the server');
+  }
+
+  const response = UrlFetchApp.fetch(
+    'https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(credential),
+    { method: 'get', muteHttpExceptions: true }
+  );
+
+  const statusCode = response.getResponseCode();
+  const payload = JSON.parse(response.getContentText() || '{}');
+
+  if (statusCode !== 200 || payload.error) {
+    throw new Error('Invalid Google credential');
+  }
+
+  if (payload.aud !== googleClientId) {
+    throw new Error('Google credential audience mismatch');
+  }
+
+  if (payload.iss !== 'accounts.google.com' && payload.iss !== 'https://accounts.google.com') {
+    throw new Error('Invalid Google credential issuer');
+  }
+
+  if (String(payload.email_verified) !== 'true') {
+    throw new Error('Google email is not verified');
+  }
+
+  if (!payload.email) {
+    throw new Error('Google credential did not include an email address');
+  }
+
+  if (Number(payload.exp) * 1000 < Date.now()) {
+    throw new Error('Google credential has expired');
+  }
+
+  return {
+    email: String(payload.email).toLowerCase(),
+    name: payload.name || payload.email,
+    subject: payload.sub
+  };
+}
+
+function findActiveUserByEmail(email) {
+  const sheet = initUsersSheet();
+  const data = sheet.getDataRange().getValues();
+  const normalizedEmail = String(email || '').toLowerCase();
+
+  for (let i = 1; i < data.length; i++) {
+    const rowEmail = String(data[i][0] || '').toLowerCase();
+    const isActive = data[i][5] === 'Yes' || data[i][5] === true;
+
+    if (rowEmail === normalizedEmail && isActive) {
+      return {
+        email: data[i][0],
+        role: data[i][2],
+        name: data[i][3]
+      };
+    }
+  }
+
+  return null;
+}
+
+function loginGoogleUser(credential) {
+  let googleProfile;
+
+  try {
+    googleProfile = verifyGoogleIdCredential(credential);
+  } catch (error) {
+    logAuditEvent('GOOGLE_AUTH', 'GOOGLE_LOGIN_INVALID_TOKEN', { reason: error.toString() });
+    return { success: false, error: 'Google sign-in could not be verified. Please try again.' };
+  }
+
+  const approvedUser = findActiveUserByEmail(googleProfile.email);
+
+  if (!approvedUser) {
+    logAuditEvent(googleProfile.email, 'GOOGLE_LOGIN_UNAUTHORIZED', { subject: googleProfile.subject });
+    return {
+      success: false,
+      error: 'Your Google account is not authorized to access GPBC Contact System.'
+    };
+  }
+
+  logAuditEvent(approvedUser.email, 'GOOGLE_LOGIN_SUCCESS', { subject: googleProfile.subject });
+
+  const token = createToken(approvedUser.email, approvedUser.role);
+  return {
+    success: true,
+    token: token,
+    user: {
+      email: approvedUser.email,
+      name: approvedUser.name || googleProfile.name,
+      role: approvedUser.role
+    }
+  };
+}
+
 /**
  * Create a simple JWT-like token
  */
@@ -1275,6 +1379,8 @@ function doPost(e) {
       switch (action) {
         case 'login':
           return handleLogin(e);
+        case 'googleLogin':
+          return handleGoogleLogin(e);
         case 'register':
           return handleRegister(e);
         case 'verifyToken':
@@ -1793,6 +1899,34 @@ function handleRegister(e) {
   } catch (error) {
     Logger.log('Error in handleRegister: ' + error.toString());
     return jsonResponse({ success: false, error: 'Registration failed: ' + error.toString() });
+  }
+}
+
+function handleGoogleLogin(e) {
+  try {
+    let credential;
+
+    if (e.postData && e.postData.contents) {
+      try {
+        const postData = JSON.parse(e.postData.contents);
+        credential = postData.credential;
+      } catch (parseError) {
+        Logger.log('Error parsing Google login data: ' + parseError.toString());
+      }
+    }
+
+    if (!credential) {
+      credential = e.parameter.credential;
+    }
+
+    if (!credential) {
+      return jsonResponse({ success: false, error: 'Google credential required' });
+    }
+
+    return jsonResponse(loginGoogleUser(credential));
+  } catch (error) {
+    Logger.log('Error in handleGoogleLogin: ' + error.toString());
+    return jsonResponse({ success: false, error: 'Google sign-in failed. Please try again.' });
   }
 }
 
